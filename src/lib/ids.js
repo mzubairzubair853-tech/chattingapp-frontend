@@ -44,3 +44,14 @@ export function formatDay(ts) {
   if (d.toDateString() === yest.toDateString()) return 'Yesterday'
   return d.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })
 }
+
+export function formatChatTime(ts) {
+  if (!ts) return ''
+  const d = new Date(ts)
+  const today = new Date()
+  const yest = new Date()
+  yest.setDate(today.getDate() - 1)
+  if (d.toDateString() === today.toDateString()) return formatTime(ts)
+  if (d.toDateString() === yest.toDateString()) return 'Yesterday'
+  return d.toLocaleDateString([], { day: 'numeric', month: 'short' })
+}
