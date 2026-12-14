@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { avatarHue, formatDay, formatTime, initials } from './lib/ids'
 import { blobToFile, encodeMedia } from './lib/media'
 import { useCall } from './hooks/useCall'
@@ -36,6 +36,7 @@ const ICONS = {
   image:
     'M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z',
   more: 'M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z',
+  down: 'M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z',
 }
 
 function Avatar({ name, seed, size = 40 }) {
@@ -115,7 +116,9 @@ function MessageBubble({ msg, mine }) {
           )}
           {msg.type === 'video' && <video src={msg.content} controls playsInline />}
           {msg.type === 'audio' && <audio src={msg.content} controls />}
-          <time>{formatTime(msg.timestamp)}</time>
+          <div className="meta-line">
+            <time>{formatTime(msg.timestamp)}</time>
+          </div>
         </div>
       </div>
       {open && (
@@ -196,10 +199,58 @@ function ChatShell({ userName, roomId, onLeave, onSwitchRoom }) {
   const chunksRef = useRef([])
   const timerRef = useRef(null)
 
-  useEffect(() => {
+  // ---- WhatsApp-style scrolling ----
+  const contentRef = useRef(null)
+  const stickRef = useRef(true) // true = user neeche hai
+  const prevLenRef = useRef(0)
+  const [showJump, setShowJump] = useState(false)
+  const [newCount, setNewCount] = useState(0)
+
+  const scrollToBottom = (smooth = false) => {
     const el = scroller.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [messages, busy])
+    if (!el) return
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' })
+  }
+
+  const onScroll = () => {
+    const el = scroller.current
+    if (!el) return
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+    stickRef.current = atBottom
+    setShowJump(!atBottom)
+    if (atBottom) setNewCount(0)
+  }
+
+  // naya message aaye to
+  useLayoutEffect(() => {
+    const added = messages.length - prevLenRef.current
+    const last = messages[messages.length - 1]
+    if (prevLenRef.current === 0 && added > 0) {
+      // chat kholte hi seedha neeche
+      scrollToBottom(false)
+    } else if (added > 0) {
+      if (last?.senderId === userId || stickRef.current) scrollToBottom(true)
+      else setNewCount((c) => c + added) // upar ho to jump nahi, bas count
+    }
+    prevLenRef.current = messages.length
+  }, [messages, userId])
+
+  // "Sending media..." aaye to neeche rehna
+  useEffect(() => {
+    if (busy && stickRef.current) scrollToBottom(true)
+  }, [busy])
+
+  // images/video load hone par height badhti hai, tab bhi neeche rahe
+  useEffect(() => {
+    const c = contentRef.current
+    if (!c || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => {
+      if (stickRef.current) scrollToBottom(false)
+    })
+    ro.observe(c)
+    return () => ro.disconnect()
+  }, [])
+  // ----------------------------------
 
   const grouped = useMemo(() => {
     const days = []
@@ -344,8 +395,8 @@ function ChatShell({ userName, roomId, onLeave, onSwitchRoom }) {
                   setMobileChat(true)
                 }}
               >
-                <Avatar name={r.id} seed={r.id} />
-                <div>
+                <Avatar name={r.id} seed={r.id} size={49} />
+                <div className="meta">
                   <div className="top">
                     <strong>{r.id}</strong>
                     <span>{r.at ? formatTime(r.at) : ''}</span>
@@ -376,24 +427,41 @@ function ChatShell({ userName, roomId, onLeave, onSwitchRoom }) {
           </button>
         </header>
 
-        <div className="thread" ref={scroller}>
-          {grouped.length === 0 && (
-            <div className="empty">
-              <p>Messages, photos, videos, and voice notes are encrypted in transit to this room.</p>
-            </div>
-          )}
-          {grouped.map((g) => (
-            <div key={g.label}>
-              <div className="day">
-                <span>{g.label}</span>
+        <div className="thread" ref={scroller} onScroll={onScroll}>
+          <div ref={contentRef}>
+            {grouped.length === 0 && (
+              <div className="empty">
+                <p>Messages, photos, videos, and voice notes are encrypted in transit to this room.</p>
               </div>
-              {g.items.map((m) => (
-                <MessageBubble key={m.id} msg={m} mine={m.senderId === userId} />
-              ))}
-            </div>
-          ))}
-          {busy && <div className="sending">Sending media…</div>}
+            )}
+            {grouped.map((g) => (
+              <div key={g.label}>
+                <div className="day">
+                  <span>{g.label}</span>
+                </div>
+                {g.items.map((m) => (
+                  <MessageBubble key={m.id} msg={m} mine={m.senderId === userId} />
+                ))}
+              </div>
+            ))}
+            {busy && <div className="sending">Sending media…</div>}
+          </div>
         </div>
+
+        {showJump && (
+          <button
+            type="button"
+            className="jump-btn"
+            onClick={() => {
+              scrollToBottom(true)
+              setNewCount(0)
+            }}
+            title="Scroll to bottom"
+          >
+            {newCount > 0 && <span className="jump-badge">{newCount}</span>}
+            <Icon d={ICONS.down} />
+          </button>
+        )}
 
         {error && (
           <div className="banner">
